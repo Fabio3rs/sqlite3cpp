@@ -1,6 +1,7 @@
 prefix=@pc_prefix@
 includedir=@pc_includedir@
 cxx_module_dir=@pc_module_dir@
+cxx_modules=sqlite3
 cxx_module_sqlite3=${cxx_module_dir}/sqlite3.cppm
 
 Name: sqlite3cpp

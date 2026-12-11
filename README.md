@@ -1,8 +1,15 @@
 # sqlite3cpp
 
-Sobrecargas C++20 para a API do SQLite. A biblioteca oferece smart pointers RAII
-para conexões, statements e mensagens de erro, além de operações com códigos de
-retorno ou exceções. A ligação continua sendo feita com a biblioteca SQLite.
+C++20 overloads for the SQLite API. The library provides RAII smart pointers for
+connections, prepared statements, and error messages, with operations that
+either return result codes or throw exceptions. It links against the SQLite
+library.
+
+> **Project status.** sqlite3cpp is an independent project with no affiliation
+> with the official SQLite project. It was developed primarily for the author's
+> own use and has had limited testing. Parts of the project were developed with
+> help from a large language model (LLM). Use it with caution and verify its
+> behavior in your own environment before relying on it in production.
 
 ```cpp
 #include <sqlite3.hpp>
@@ -18,16 +25,16 @@ int main() {
 }
 ```
 
-As sobrecargas com parâmetros de saída exigem smart pointers inicialmente vazios.
-As versões que retornam o recurso lançam `sqlite3_error` em caso de erro do SQLite.
-SQL vazio ou composto somente de comentários pode produzir um statement vazio.
-A abertura com `std::string_view` pode alocar para acrescentar um terminador.
-A preparação de SQL recebe a view com seu tamanho e dispensa essa cópia.
+Overloads with output parameters require those smart pointers to be empty on entry.
+Overloads that return the resource throw `sqlite3_error` if SQLite reports an error.
+Empty SQL or SQL containing only comments can produce an empty statement pointer.
+Opening a database with `std::string_view` may allocate memory to add a null
+terminator. Statement preparation uses the view's length and avoids that copy.
 
-## Compilação e testes
+## Building and testing
 
-O header requer C++20, CMake 3.16 ou mais recente para o build e SQLite 3.8.7
-ou mais recente com os arquivos de desenvolvimento instalados.
+The header requires C++20. Building the project requires CMake 3.16 or later
+and SQLite 3.8.7 or later with its development files installed.
 
 ```sh
 cmake -S . -B build-header -DCMAKE_CXX_COMPILER=g++-14
@@ -35,8 +42,8 @@ cmake --build build-header
 (cd build-header && ctest --output-on-failure)
 ```
 
-Para testar também `import sqlite3;`, use CMake 3.28 ou mais recente, Ninja e
-Clang com `clang-scan-deps` disponível.
+To also test `import sqlite3;`, use CMake 3.28 or later, Ninja, and Clang
+with `clang-scan-deps` available.
 
 ```sh
 cmake -S . -B build-module -G Ninja -DCMAKE_CXX_COMPILER=clang++ \
@@ -45,49 +52,90 @@ cmake --build build-module
 ctest --test-dir build-module --output-on-failure
 ```
 
-O módulo reutiliza `include/sqlite3.hpp` e exporta um subconjunto da API C,
-as sobrecargas C++ e constantes selecionadas. O CMake disponibiliza o alvo
-`sqlite3cpp_module` durante o build. A instalação distribui a interface-fonte
-em `share/sqlite3cpp/modules/sqlite3.cppm` para compilação pelo consumidor.
+The module reuses `include/sqlite3.hpp` and exports a subset of the C API,
+the C++ overloads, and selected constants. CMake provides the
+`sqlite3cpp_module` target during the build. Installation places the module
+interface source at `share/sqlite3cpp/modules/sqlite3.cppm` so consumers can
+compile it in their own builds.
 
-## Instalação e empacotamento
+## Installing without root access
+
+Set the installation prefix to `$HOME/.local`. To also build and test the
+module with Clang and libc++, install the libc++ development files first and
+run the following commands.
 
 ```sh
-cmake --install build-header --prefix "$PWD/install"
-cpack --config build-header/CPackConfig.cmake -B build-header/packages
+cmake -S . -B build-module -G Ninja \
+  -DCMAKE_CXX_COMPILER=clang++ \
+  -DSQLITE3CPP_BUILD_MODULE=ON \
+  -DCMAKE_CXX_FLAGS="-stdlib=libc++" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$HOME/.local" \
+  -DCMAKE_INSTALL_LIBDIR=lib
+cmake --build build-module
+ctest --test-dir build-module --output-on-failure
+cmake --install build-module
 ```
 
-Por padrão, o CPack gera um `.tar.gz` (ou `.zip` no Windows) e um checksum
-SHA-256. O pacote contém o header, a interface-fonte do módulo e os metadados
-de integração. O consumidor precisa ter SQLite instalado.
+To install from the header-only build, run
+`cmake --install build-header --prefix "$HOME/.local"`. To place the
+installation metadata under `lib`, configure that build with
+`-DCMAKE_INSTALL_LIBDIR=lib`.
+
+If your shell setup does not already search for packages in `$HOME/.local`,
+run the following commands.
+
+```sh
+# User-local C/C++ development packages
+export CMAKE_PREFIX_PATH="$HOME/.local${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
+export PKG_CONFIG_PATH="$HOME/.local/lib/pkgconfig:$HOME/.local/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+```
+
+For interactive Bash sessions, add these lines to `~/.bashrc` so they apply in
+new terminals. Run `source ~/.bashrc` to load the settings in the current
+terminal. Use `pkg-config --modversion sqlite3cpp` to verify that the package
+can be found.
+
+## Using sqlite3cpp in another project
 
 ### CMake
 
-Adicione o prefixo de instalação a `CMAKE_PREFIX_PATH` ao configurar o
-consumidor.
+Add the installation prefix to `CMAKE_PREFIX_PATH` when configuring your project.
 
 ```cmake
 find_package(sqlite3cpp CONFIG REQUIRED)
-target_link_libraries(meu_programa PRIVATE sqlite3cpp::sqlite3cpp)
+target_link_libraries(my_program PRIVATE sqlite3cpp::sqlite3cpp)
 ```
 
 ### pkg-config
 
-Aponte `PKG_CONFIG_PATH` para o diretório que contém `sqlite3cpp.pc`. Com o
-layout de instalação padrão em `lib`:
+With `PKG_CONFIG_PATH` configured, compile the example as follows.
 
 ```sh
-export PKG_CONFIG_PATH="$PWD/install/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-c++ -std=c++20 $(pkg-config --cflags sqlite3cpp) exemplo.cpp \
-  $(pkg-config --libs sqlite3cpp) -o exemplo
+c++ -std=c++20 $(pkg-config --cflags sqlite3cpp) example.cpp \
+  $(pkg-config --libs sqlite3cpp) -o example
 ```
 
-O caminho da interface-fonte instalada está disponível com
-`pkg-config --variable=cxx_module_sqlite3 sqlite3cpp`.
+Use `pkg-config --variable=cxx_module_sqlite3 sqlite3cpp` to find the installed
+module interface source.
 
-## Diretórios
+## Packaging
 
-- `include/` contém o header público.
-- `modules/` contém a interface do módulo.
-- `tests/` contém o smoke test das duas interfaces.
-- `cmake/` contém os modelos dos metadados de instalação.
+```sh
+cpack --config build-header/CPackConfig.cmake -B build-header/packages
+```
+
+By default, CPack generates a `.tar.gz` archive (or a `.zip` on Windows) and a
+SHA-256 checksum. The package contains the header, the module interface source,
+and integration metadata. Consumers need to have SQLite installed.
+
+## Directories
+
+- `include/` contains the public header.
+- `modules/` contains the module interface.
+- `tests/` contains the smoke test for both interfaces.
+- `cmake/` contains the installation metadata templates.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
