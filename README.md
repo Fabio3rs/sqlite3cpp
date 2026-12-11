@@ -138,6 +138,24 @@ cmake --build build
 # 42
 ```
 
+### Reading columns and preparing multiple statements
+
+Call the column helpers while the statement is positioned on a row.
+`sqlite3_column_string` returns an owning string, and
+`sqlite3_column_string_view` borrows the UTF-8 bytes. Both return an empty
+value for SQL NULL. Use `sqlite3_column_optional_string` to distinguish
+SQL NULL from empty text. `sqlite3_column_blob_view` returns an optional span,
+with a present empty span for a zero-length BLOB. Use `sqlite3_column_type`
+before reading a column if you need its original SQLite type.
+
+A view can be invalidated by stepping, resetting, or finalizing the statement,
+or by requesting a different representation of the same column.
+
+The full `sqlite3_prepare_v2(db, sql, bytes, &stmt, &tail)` overload writes
+`tail` into the original SQL buffer. Keep that buffer alive while using
+`tail` to prepare subsequent statements. The corresponding `prepare_v3`
+overload is available with SQLite 3.20.0 and later.
+
 ### Running a script with cxx_execute
 
 On Linux, install sqlite3cpp and make sure
@@ -147,29 +165,27 @@ with its matching `clang-scan-deps`. When the script imports `sqlite3`,
 `cxx_execute` automatically finds the installed `sqlite3.cppm` through the
 `cxx_module_sqlite3` variable in `sqlite3cpp.pc`.
 
-Save as `query.cpp`.
+Configure `cxx_execute` to use a Clang and libc++ toolchain with support
+for `import std`. Save as `query.cpp`.
 
 ```cpp
-#!/usr/bin/env -S cxx_execute --compiler clang++ --standard c++20
-#include <iostream>
+#!/usr/bin/env -S cxx_execute --standard c++23
 import sqlite3;
+import std;
 
 int main() {
     auto db = sqlite3_open(":memory:");
-    auto stmt = sqlite3_prepare_v2(db, "SELECT ?1 * 2");
-
-    if (sqlite3_bind_int(stmt, 1, 21) != SQLITE_OK ||
-        sqlite3_step(stmt) != SQLITE_ROW)
+    auto stmt = sqlite3_prepare_v2(db, "SELECT sqlite_version(), datetime('now')");
+    if (sqlite3_step(stmt) != SQLITE_ROW)
         return 1;
-
-    std::cout << sqlite3_column_int(stmt, 0) << '\n';
+    std::println("SQLite: {}", sqlite3_column_string_view(stmt, 0));
+    std::println("Date: {}", sqlite3_column_string_view(stmt, 1));
 }
 ```
 
 ```sh
 chmod +x query.cpp
 ./query.cpp
-# 42
 ```
 
 ### CMake
@@ -180,6 +196,10 @@ Add the installation prefix to `CMAKE_PREFIX_PATH` when configuring your project
 find_package(sqlite3cpp CONFIG REQUIRED)
 target_link_libraries(my_program PRIVATE sqlite3cpp::sqlite3cpp)
 ```
+
+If the package was built with `SQLITE3CPP_BUILD_MODULE=ON`, CMake 3.28 or
+later can consume its module through `sqlite3cpp::sqlite3cpp_module`.
+Link that target and use `import sqlite3;` in the consumer source.
 
 ### pkg-config
 

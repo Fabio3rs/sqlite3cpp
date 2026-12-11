@@ -23,7 +23,7 @@ if(SQLITE3CPP_BUILD_MODULE)
     endif()
     add_library(sqlite3cpp_module STATIC)
     target_sources(sqlite3cpp_module PUBLIC
-        FILE_SET CXX_MODULES FILES modules/sqlite3.cppm)
+        FILE_SET CXX_MODULES BASE_DIRS modules FILES modules/sqlite3.cppm)
     target_link_libraries(sqlite3cpp_module PUBLIC sqlite3cpp)
 endif()
 

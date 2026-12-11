@@ -38,8 +38,40 @@ static void test_string_inputs() {
     assert(sqlite3_exec(db, with_nul) == SQLITE_MISUSE);
 }
 
+static void test_prepare_tail_and_column_values() {
+    auto db = sqlite3_open(":memory:");
+    assert(sqlite3_exec(db, nullptr) == SQLITE_OK);
+
+    const char sql[] = "SELECT ?1, '', x'', 'a' || char(0) || 'b'; SELECT 42;";
+    const char *tail = nullptr;
+    sqlite3_stmt_ptr first;
+    assert(sqlite3_prepare_v2(db, sql, sizeof(sql) - 1, &first, &tail) == SQLITE_OK);
+    assert(tail == std::string_view(sql).data() + std::string_view(sql).find(';') + 1);
+    assert(sqlite3_bind_text(first, 1, nullptr) == SQLITE_OK);
+    const char *null_text = nullptr;
+    assert(sqlite3_bind_text(first.get(), 1, null_text) == SQLITE_OK);
+    assert(sqlite3_step(first) == SQLITE_ROW);
+    assert(sqlite3_column_type(first, 0) == SQLITE_NULL);
+    assert(!sqlite3_column_optional_string(first, 0));
+    assert(!sqlite3_column_blob_view(first, 0));
+    assert(sqlite3_column_type(first, 1) == SQLITE_TEXT);
+    const auto empty_text = sqlite3_column_optional_string(first, 1);
+    assert(empty_text && empty_text->empty());
+    assert(sqlite3_column_type(first, 2) == SQLITE_BLOB);
+    const auto empty_blob = sqlite3_column_blob_view(first, 2);
+    assert(empty_blob && empty_blob->empty());
+    assert(sqlite3_column_string_view(first, 3) == std::string_view("a\0b", 3));
+    assert(sqlite3_column_string(first, 3) == std::string("a\0b", 3));
+
+    auto second = sqlite3_prepare_v2(db, tail);
+    assert(sqlite3_stmt_readonly(second));
+    assert(sqlite3_step(second) == SQLITE_ROW);
+    assert(sqlite3_column_int64(second, 0) == 42);
+}
+
 int main() {
     test_string_inputs();
+    test_prepare_tail_and_column_values();
     sqlite3 *raw = nullptr;
     assert(sqlite3_open(":memory:", &raw) == SQLITE_OK);
     assert(sqlite3_close(raw) == SQLITE_OK);
