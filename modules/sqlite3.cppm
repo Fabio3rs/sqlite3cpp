@@ -97,11 +97,15 @@ export using ::sqlite3_blob_write;
 export using ::sqlite3_column_count;
 export using ::sqlite3_column_name;
 export using ::sqlite3_column_value;
+export using ::sqlite3_context;
+export using ::sqlite3_create_function;
 export using ::sqlite3_db_handle;
 export using ::sqlite3_libversion;
 export using ::sqlite3_libversion_number;
 export using ::sqlite3_limit;
+export using ::sqlite3_result_int;
 export using ::sqlite3_sourceid;
+export using ::sqlite3_wal_checkpoint_v2;
 #if SQLITE_VERSION_NUMBER >= 3008011
 export using ::sqlite3_value_blob;
 export using ::sqlite3_value_bytes;
@@ -112,6 +116,13 @@ export using ::sqlite3_value_numeric_type;
 export using ::sqlite3_value_text;
 export using ::sqlite3_value_type;
 export using ::sqlite3_value_dup_owned;
+#endif
+#if SQLITE_VERSION_NUMBER >= 3034000
+export using ::sqlite3_txn_state;
+#endif
+#if defined(SQLITE_SERIALIZE_NOCOPY) && !defined(SQLITE_OMIT_DESERIALIZE) && \
+    (SQLITE_VERSION_NUMBER >= 3036000 || defined(SQLITE_ENABLE_DESERIALIZE))
+export using ::sqlite3_serialize;
 #endif
 // END GENERATED EXPORTS
 
@@ -731,6 +742,78 @@ inline constexpr int macro_limit_worker_threads = SQLITE_LIMIT_WORKER_THREADS;
 }
 #undef SQLITE_LIMIT_WORKER_THREADS
 export inline constexpr int SQLITE_LIMIT_WORKER_THREADS = sqlite3_cpp_detail::macro_limit_worker_threads;
+#endif
+
+#ifdef SQLITE_CHECKPOINT_PASSIVE
+namespace sqlite3_cpp_detail {
+inline constexpr int macro_checkpoint_passive = SQLITE_CHECKPOINT_PASSIVE;
+}
+#undef SQLITE_CHECKPOINT_PASSIVE
+export inline constexpr int SQLITE_CHECKPOINT_PASSIVE = sqlite3_cpp_detail::macro_checkpoint_passive;
+#endif
+
+#ifdef SQLITE_CHECKPOINT_FULL
+namespace sqlite3_cpp_detail {
+inline constexpr int macro_checkpoint_full = SQLITE_CHECKPOINT_FULL;
+}
+#undef SQLITE_CHECKPOINT_FULL
+export inline constexpr int SQLITE_CHECKPOINT_FULL = sqlite3_cpp_detail::macro_checkpoint_full;
+#endif
+
+#ifdef SQLITE_CHECKPOINT_RESTART
+namespace sqlite3_cpp_detail {
+inline constexpr int macro_checkpoint_restart = SQLITE_CHECKPOINT_RESTART;
+}
+#undef SQLITE_CHECKPOINT_RESTART
+export inline constexpr int SQLITE_CHECKPOINT_RESTART = sqlite3_cpp_detail::macro_checkpoint_restart;
+#endif
+
+#ifdef SQLITE_CHECKPOINT_TRUNCATE
+namespace sqlite3_cpp_detail {
+inline constexpr int macro_checkpoint_truncate = SQLITE_CHECKPOINT_TRUNCATE;
+}
+#undef SQLITE_CHECKPOINT_TRUNCATE
+export inline constexpr int SQLITE_CHECKPOINT_TRUNCATE = sqlite3_cpp_detail::macro_checkpoint_truncate;
+#endif
+
+#ifdef SQLITE_CHECKPOINT_NOOP
+namespace sqlite3_cpp_detail {
+inline constexpr int macro_checkpoint_noop = SQLITE_CHECKPOINT_NOOP;
+}
+#undef SQLITE_CHECKPOINT_NOOP
+export inline constexpr int SQLITE_CHECKPOINT_NOOP = sqlite3_cpp_detail::macro_checkpoint_noop;
+#endif
+
+#ifdef SQLITE_TXN_NONE
+namespace sqlite3_cpp_detail {
+inline constexpr int macro_txn_none = SQLITE_TXN_NONE;
+}
+#undef SQLITE_TXN_NONE
+export inline constexpr int SQLITE_TXN_NONE = sqlite3_cpp_detail::macro_txn_none;
+#endif
+
+#ifdef SQLITE_TXN_READ
+namespace sqlite3_cpp_detail {
+inline constexpr int macro_txn_read = SQLITE_TXN_READ;
+}
+#undef SQLITE_TXN_READ
+export inline constexpr int SQLITE_TXN_READ = sqlite3_cpp_detail::macro_txn_read;
+#endif
+
+#ifdef SQLITE_TXN_WRITE
+namespace sqlite3_cpp_detail {
+inline constexpr int macro_txn_write = SQLITE_TXN_WRITE;
+}
+#undef SQLITE_TXN_WRITE
+export inline constexpr int SQLITE_TXN_WRITE = sqlite3_cpp_detail::macro_txn_write;
+#endif
+
+#ifdef SQLITE_SERIALIZE_NOCOPY
+namespace sqlite3_cpp_detail {
+inline constexpr int macro_serialize_nocopy = SQLITE_SERIALIZE_NOCOPY;
+}
+#undef SQLITE_SERIALIZE_NOCOPY
+export inline constexpr int SQLITE_SERIALIZE_NOCOPY = sqlite3_cpp_detail::macro_serialize_nocopy;
 #endif
 // END GENERATED CONSTANTS
 

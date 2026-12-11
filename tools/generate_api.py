@@ -38,8 +38,9 @@ FORWARDS = {
         )
     ],
 }
-RAW = ("sqlite3_bind_blob64", "sqlite3_db_handle", "sqlite3_libversion",
-       "sqlite3_libversion_number", "sqlite3_sourceid")
+RAW = ("sqlite3_bind_blob64", "sqlite3_context", "sqlite3_create_function",
+       "sqlite3_db_handle", "sqlite3_libversion", "sqlite3_libversion_number",
+       "sqlite3_result_int", "sqlite3_sourceid", "sqlite3_wal_checkpoint_v2")
 CONSTANTS = """
 OK ERROR INTERNAL PERM ABORT BUSY LOCKED NOMEM READONLY INTERRUPT IOERR CORRUPT
 NOTFOUND FULL CANTOPEN PROTOCOL EMPTY SCHEMA TOOBIG CONSTRAINT MISMATCH MISUSE
@@ -54,6 +55,8 @@ STMTSTATUS_REPREPARE STMTSTATUS_RUN STMTSTATUS_FILTER_MISS STMTSTATUS_FILTER_HIT
 LIMIT_LENGTH LIMIT_SQL_LENGTH LIMIT_COLUMN LIMIT_EXPR_DEPTH LIMIT_COMPOUND_SELECT
 LIMIT_VDBE_OP LIMIT_FUNCTION_ARG LIMIT_ATTACHED LIMIT_LIKE_PATTERN_LENGTH
 LIMIT_VARIABLE_NUMBER LIMIT_TRIGGER_DEPTH LIMIT_WORKER_THREADS
+CHECKPOINT_PASSIVE CHECKPOINT_FULL CHECKPOINT_RESTART CHECKPOINT_TRUNCATE CHECKPOINT_NOOP
+TXN_NONE TXN_READ TXN_WRITE SERIALIZE_NOCOPY
 """.split()
 
 
@@ -93,6 +96,15 @@ def module_exports():
     lines.append("#if SQLITE_VERSION_NUMBER >= 3008011")
     lines.extend(f"export using ::sqlite3_{suffix};" for _, suffix, _ in FORWARDS["value"])
     lines.extend(("export using ::sqlite3_value_dup_owned;", "#endif"))
+    lines.extend((
+        "#if SQLITE_VERSION_NUMBER >= 3034000",
+        "export using ::sqlite3_txn_state;",
+        "#endif",
+        "#if defined(SQLITE_SERIALIZE_NOCOPY) && !defined(SQLITE_OMIT_DESERIALIZE) && \\",
+        "    (SQLITE_VERSION_NUMBER >= 3036000 || defined(SQLITE_ENABLE_DESERIALIZE))",
+        "export using ::sqlite3_serialize;",
+        "#endif",
+    ))
     return "\n".join(lines) + "\n"
 
 
