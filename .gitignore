@@ -41,3 +41,7 @@ bin
 !.vscode/extensions.json
 
 build
+
+/build-*/
+/gcm.cache/
+/install/
