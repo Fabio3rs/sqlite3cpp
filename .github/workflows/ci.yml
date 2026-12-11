@@ -1,0 +1,53 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  header:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SQLite on Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - name: Install SQLite on Windows
+        if: runner.os == 'Windows'
+        run: vcpkg install sqlite3:x64-windows
+      - name: Configure on Linux and macOS
+        if: runner.os != 'Windows'
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Configure on Windows
+        if: runner.os == 'Windows'
+        run: >
+          cmake -S . -B build -A x64
+          "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+      - name: Build and test
+        run: |
+          cmake --build build --config Release
+          ctest --test-dir build -C Release --output-on-failure
+
+  module:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install module build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang-18 clang-tools-18 libc++-18-dev libsqlite3-dev
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_COMPILER=clang++-18 -DCMAKE_CXX_FLAGS=-stdlib=libc++
+          -DSQLITE3CPP_BUILD_MODULE=ON
+      - name: Build and test
+        run: |
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      - name: Check generated API and report coverage
+        run: |
+          python3 tools/generate_api.py --check
+          python3 tools/generate_api.py --report /usr/include/sqlite3.h > "$GITHUB_STEP_SUMMARY"

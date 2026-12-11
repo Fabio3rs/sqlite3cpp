@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 struct SQLiteClose {
     void operator()(sqlite3 *p) const noexcept { ::sqlite3_close_v2(p); }
@@ -241,8 +242,13 @@ inline int sqlite3_close_v2(sqlite3_db_ptr &db) noexcept {
 #endif
 
 namespace sqlite3_cpp_detail {
+inline int prepare_v2_without_tail(sqlite3 *db, const char *sql, int bytes,
+                                   sqlite3_stmt **out) noexcept {
+    return ::sqlite3_prepare_v2(db, sql, bytes, out, nullptr);
+}
+
 inline int prepare(sqlite3 *db, std::string_view sql, sqlite3_stmt_ptr *out,
-                   bool include_terminator) noexcept {
+                   bool include_terminator, auto prepare_statement) noexcept {
     if (!db || !out || *out)
         return SQLITE_MISUSE;
     constexpr auto max_bytes = static_cast<std::size_t>((std::numeric_limits<int>::max)());
@@ -253,24 +259,24 @@ inline int prepare(sqlite3 *db, std::string_view sql, sqlite3_stmt_ptr *out,
         return SQLITE_MISUSE;
 
     const auto bytes = static_cast<int>(sql.size() + terminator_bytes);
-    return ::sqlite3_prepare_v2(db, sql.empty() ? "" : sql.data(), bytes, out_ptr(*out), nullptr);
+    return prepare_statement(db, sql.empty() ? "" : sql.data(), bytes, out_ptr(*out));
 }
 } // namespace sqlite3_cpp_detail
 
 [[nodiscard]] inline int sqlite3_prepare_v2(sqlite3 *db, std::string_view sql,
                                             sqlite3_stmt_ptr *out) noexcept {
-    return sqlite3_cpp_detail::prepare(db, sql, out, false);
+    return sqlite3_cpp_detail::prepare(db, sql, out, false, sqlite3_cpp_detail::prepare_v2_without_tail);
 }
 
 [[nodiscard]] inline int sqlite3_prepare_v2(sqlite3 *db, const std::string &sql,
                                             sqlite3_stmt_ptr *out) noexcept {
-    return sqlite3_cpp_detail::prepare(db, sql, out, true);
+    return sqlite3_cpp_detail::prepare(db, sql, out, true, sqlite3_cpp_detail::prepare_v2_without_tail);
 }
 
 namespace sqlite3_cpp_detail {
-template <class Sql> sqlite3_stmt_ptr prepare_or_throw(sqlite3 *db, const Sql &sql) {
+template <class Prepare> sqlite3_stmt_ptr prepare_or_throw(sqlite3 *db, Prepare prepare) {
     sqlite3_stmt_ptr stmt;
-    const int rc = sqlite3_prepare_v2(db, sql, &stmt);
+    const int rc = prepare(&stmt);
     if (rc != SQLITE_OK) {
         throw sqlite3_error(rc, rc == SQLITE_MISUSE || rc == SQLITE_TOOBIG ? nullptr : db);
     }
@@ -284,7 +290,9 @@ template <class Sql> sqlite3_stmt_ptr prepare_or_throw(sqlite3 *db, const Sql &s
 }
 
 [[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v2(sqlite3 *db, std::string_view sql) {
-    return sqlite3_cpp_detail::prepare_or_throw(db, sql);
+    return sqlite3_cpp_detail::prepare_or_throw(db, [&](sqlite3_stmt_ptr *out) {
+        return sqlite3_prepare_v2(db, sql, out);
+    });
 }
 
 [[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v2(const sqlite3_db_ptr &db,
@@ -298,7 +306,9 @@ template <class Sql> sqlite3_stmt_ptr prepare_or_throw(sqlite3 *db, const Sql &s
 }
 
 [[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v2(sqlite3 *db, const std::string &sql) {
-    return sqlite3_cpp_detail::prepare_or_throw(db, sql);
+    return sqlite3_cpp_detail::prepare_or_throw(db, [&](sqlite3_stmt_ptr *out) {
+        return sqlite3_prepare_v2(db, sql, out);
+    });
 }
 
 [[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v2(const sqlite3_db_ptr &db,
@@ -312,13 +322,89 @@ template <class Sql> sqlite3_stmt_ptr prepare_or_throw(sqlite3 *db, const Sql &s
 }
 
 [[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v2(sqlite3 *db, const char *sql) {
-    return sqlite3_cpp_detail::prepare_or_throw(db, sql);
+    return sqlite3_cpp_detail::prepare_or_throw(db, [&](sqlite3_stmt_ptr *out) {
+        return sqlite3_prepare_v2(db, sql, out);
+    });
 }
 
 [[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v2(const sqlite3_db_ptr &db,
                                                          const char *sql) {
     return sqlite3_prepare_v2(db.get(), sql);
 }
+
+#if SQLITE_VERSION_NUMBER >= 3020000
+[[nodiscard]] inline int sqlite3_prepare_v3(sqlite3 *db, const char *sql, unsigned int flags,
+                                            sqlite3_stmt_ptr *out) noexcept {
+    return sqlite3_prepare_v3(db, sql, -1, flags, out, nullptr);
+}
+
+[[nodiscard]] inline int sqlite3_prepare_v3(sqlite3 *db, std::string_view sql, unsigned int flags,
+                                            sqlite3_stmt_ptr *out) noexcept {
+    return sqlite3_cpp_detail::prepare(db, sql, out, false,
+        [flags](sqlite3 *handle, const char *text, int bytes, sqlite3_stmt **stmt) {
+            return ::sqlite3_prepare_v3(handle, text, bytes, flags, stmt, nullptr);
+        });
+}
+
+[[nodiscard]] inline int sqlite3_prepare_v3(sqlite3 *db, const std::string &sql, unsigned int flags,
+                                            sqlite3_stmt_ptr *out) noexcept {
+    return sqlite3_cpp_detail::prepare(db, sql, out, true,
+        [flags](sqlite3 *handle, const char *text, int bytes, sqlite3_stmt **stmt) {
+            return ::sqlite3_prepare_v3(handle, text, bytes, flags, stmt, nullptr);
+        });
+}
+
+[[nodiscard]] inline int sqlite3_prepare_v3(const sqlite3_db_ptr &db, const char *sql,
+                                            unsigned int flags, sqlite3_stmt_ptr *out) noexcept {
+    return sqlite3_prepare_v3(db.get(), sql, flags, out);
+}
+
+[[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v3(sqlite3 *db, const char *sql,
+                                                        unsigned int flags) {
+    return sqlite3_cpp_detail::prepare_or_throw(db, [&](sqlite3_stmt_ptr *out) {
+        return sqlite3_prepare_v3(db, sql, flags, out);
+    });
+}
+
+[[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v3(const sqlite3_db_ptr &db, const char *sql,
+                                                        unsigned int flags) {
+    return sqlite3_prepare_v3(db.get(), sql, flags);
+}
+
+[[nodiscard]] inline int sqlite3_prepare_v3(const sqlite3_db_ptr &db, std::string_view sql,
+                                            unsigned int flags, sqlite3_stmt_ptr *out) noexcept {
+    return sqlite3_prepare_v3(db.get(), sql, flags, out);
+}
+
+[[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v3(sqlite3 *db, std::string_view sql,
+                                                        unsigned int flags) {
+    return sqlite3_cpp_detail::prepare_or_throw(db, [&](sqlite3_stmt_ptr *out) {
+        return sqlite3_prepare_v3(db, sql, flags, out);
+    });
+}
+
+[[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v3(const sqlite3_db_ptr &db, std::string_view sql,
+                                                        unsigned int flags) {
+    return sqlite3_prepare_v3(db.get(), sql, flags);
+}
+
+[[nodiscard]] inline int sqlite3_prepare_v3(const sqlite3_db_ptr &db, const std::string &sql,
+                                            unsigned int flags, sqlite3_stmt_ptr *out) noexcept {
+    return sqlite3_prepare_v3(db.get(), sql, flags, out);
+}
+
+[[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v3(sqlite3 *db, const std::string &sql,
+                                                        unsigned int flags) {
+    return sqlite3_cpp_detail::prepare_or_throw(db, [&](sqlite3_stmt_ptr *out) {
+        return sqlite3_prepare_v3(db, sql, flags, out);
+    });
+}
+
+[[nodiscard]] inline sqlite3_stmt_ptr sqlite3_prepare_v3(const sqlite3_db_ptr &db, const std::string &sql,
+                                                        unsigned int flags) {
+    return sqlite3_prepare_v3(db.get(), sql, flags);
+}
+#endif
 
 inline int sqlite3_finalize(sqlite3_stmt_ptr &stmt) noexcept {
     return ::sqlite3_finalize(stmt.release());
@@ -335,18 +421,35 @@ inline int sqlite3_clear_bindings(const sqlite3_stmt_ptr &stmt) noexcept {
 inline int sqlite3_bind_int(const sqlite3_stmt_ptr &stmt, int i, int v) noexcept {
     return ::sqlite3_bind_int(stmt.get(), i, v);
 }
+inline int sqlite3_bind_text(sqlite3_stmt *stmt, int i, const char *text,
+                             sqlite3_destructor_type destroy) noexcept {
+    return ::sqlite3_bind_text(stmt, i, text, -1, destroy);
+}
+inline int sqlite3_bind_text(const sqlite3_stmt_ptr &stmt, int i, const char *text,
+                             sqlite3_destructor_type destroy) noexcept {
+    return sqlite3_bind_text(stmt.get(), i, text, destroy);
+}
+inline int sqlite3_bind_text(sqlite3_stmt *stmt, int i, std::string_view text,
+                             sqlite3_destructor_type destroy) noexcept {
+    if (!text.data())
+        return ::sqlite3_bind_text64(stmt, i, "", 0, SQLITE_STATIC, SQLITE_UTF8);
+    return ::sqlite3_bind_text64(stmt, i, text.data(), text.size(), destroy, SQLITE_UTF8);
+}
+inline int sqlite3_bind_text(const sqlite3_stmt_ptr &stmt, int i, std::string_view text,
+                             sqlite3_destructor_type destroy) noexcept {
+    return sqlite3_bind_text(stmt.get(), i, text, destroy);
+}
 inline int sqlite3_bind_text(sqlite3_stmt *stmt, int i, const char *text) noexcept {
-    return ::sqlite3_bind_text(stmt, i, text, -1, SQLITE_TRANSIENT);
+    return sqlite3_bind_text(stmt, i, text, SQLITE_TRANSIENT);
 }
 inline int sqlite3_bind_text(const sqlite3_stmt_ptr &stmt, int i, const char *text) noexcept {
     return sqlite3_bind_text(stmt.get(), i, text);
 }
-inline int sqlite3_bind_text(sqlite3_stmt *stmt, int i, std::string_view v) noexcept {
-    return ::sqlite3_bind_text64(stmt, i, v.empty() ? "" : v.data(), v.size(), SQLITE_TRANSIENT,
-                                 SQLITE_UTF8);
+inline int sqlite3_bind_text(sqlite3_stmt *stmt, int i, std::string_view text) noexcept {
+    return sqlite3_bind_text(stmt, i, text, SQLITE_TRANSIENT);
 }
-inline int sqlite3_bind_text(const sqlite3_stmt_ptr &stmt, int i, std::string_view v) noexcept {
-    return sqlite3_bind_text(stmt.get(), i, v);
+inline int sqlite3_bind_text(const sqlite3_stmt_ptr &stmt, int i, std::string_view text) noexcept {
+    return sqlite3_bind_text(stmt.get(), i, text);
 }
 inline int sqlite3_column_int(const sqlite3_stmt_ptr &stmt, int i) noexcept {
     return ::sqlite3_column_int(stmt.get(), i);
@@ -404,6 +507,21 @@ inline int sqlite3_bind_blob(const sqlite3_stmt_ptr &stmt, int i, const void *da
     return ::sqlite3_bind_blob(stmt.get(), i, data, bytes, destroy);
 }
 
+template <class T, std::size_t Extent>
+    requires (!std::is_volatile_v<T> && std::is_trivially_copyable_v<T>)
+inline int sqlite3_bind_blob(sqlite3_stmt *stmt, int i, std::span<T, Extent> data) noexcept {
+    if (data.empty())
+        return ::sqlite3_bind_zeroblob(stmt, i, 0);
+    return ::sqlite3_bind_blob64(stmt, i, data.data(), data.size_bytes(), SQLITE_TRANSIENT);
+}
+
+template <class T, std::size_t Extent>
+    requires (!std::is_volatile_v<T> && std::is_trivially_copyable_v<T>)
+inline int sqlite3_bind_blob(const sqlite3_stmt_ptr &stmt, int i,
+                             std::span<T, Extent> data) noexcept {
+    return sqlite3_bind_blob(stmt.get(), i, data);
+}
+
 inline int sqlite3_bind_text(const sqlite3_stmt_ptr &stmt, int i, const char *data, int bytes,
                              sqlite3_destructor_type destroy) noexcept {
     return ::sqlite3_bind_text(stmt.get(), i, data, bytes, destroy);
@@ -445,6 +563,20 @@ inline int sqlite3_bind_parameter_index(const sqlite3_stmt_ptr &stmt, const char
     return ::sqlite3_bind_parameter_index(stmt.get(), name);
 }
 
+inline int sqlite3_bind_parameter_index(sqlite3_stmt *stmt, std::string_view name) noexcept {
+    if (sqlite3_cpp_detail::has_nul(name))
+        return 0;
+    std::string copy;
+    if (sqlite3_cpp_detail::terminated_copy(copy, name) != SQLITE_OK)
+        return 0;
+    return ::sqlite3_bind_parameter_index(stmt, copy.c_str());
+}
+
+inline int sqlite3_bind_parameter_index(const sqlite3_stmt_ptr &stmt,
+                                        std::string_view name) noexcept {
+    return sqlite3_bind_parameter_index(stmt.get(), name);
+}
+
 inline int sqlite3_bind_parameter_count(const sqlite3_stmt_ptr &stmt) noexcept {
     return ::sqlite3_bind_parameter_count(stmt.get());
 }
@@ -483,25 +615,39 @@ inline int sqlite3_extended_result_codes(const sqlite3_db_ptr &db, int enable) n
 
 // Views borrow the current row. Stepping, resetting, finalizing, or converting
 // the same column to a different representation can invalidate them.
-inline std::string_view sqlite3_column_string_view(sqlite3_stmt *stmt, int i) noexcept {
+[[nodiscard]] inline int sqlite3_column_string_view(sqlite3_stmt *stmt, int i,
+                                                    std::string_view &out) noexcept {
+    out = {};
+    if (::sqlite3_column_type(stmt, i) == SQLITE_NULL)
+        return SQLITE_OK;
     const auto *text = ::sqlite3_column_text(stmt, i);
     if (!text)
-        return {};
-    return {reinterpret_cast<const char *>(text),
-            static_cast<std::size_t>(::sqlite3_column_bytes(stmt, i))};
+        return ::sqlite3_errcode(::sqlite3_db_handle(stmt));
+    out = {reinterpret_cast<const char *>(text),
+           static_cast<std::size_t>(::sqlite3_column_bytes(stmt, i))};
+    return SQLITE_OK;
+}
+
+inline std::string_view sqlite3_column_string_view(sqlite3_stmt *stmt, int i) noexcept {
+    std::string_view text;
+    (void)sqlite3_column_string_view(stmt, i, text);
+    return text;
 }
 
 inline std::string sqlite3_column_string(sqlite3_stmt *stmt, int i) {
-    return std::string(sqlite3_column_string_view(stmt, i));
+    std::string_view text;
+    const int rc = sqlite3_column_string_view(stmt, i, text);
+    if (rc == SQLITE_NOMEM)
+        throw std::bad_alloc();
+    if (rc != SQLITE_OK)
+        throw sqlite3_error(rc, ::sqlite3_db_handle(stmt));
+    return std::string(text);
 }
 
 inline std::optional<std::string> sqlite3_column_optional_string(sqlite3_stmt *stmt, int i) {
     if (::sqlite3_column_type(stmt, i) == SQLITE_NULL)
         return std::nullopt;
-    const auto text = sqlite3_column_string_view(stmt, i);
-    if (!text.data())
-        throw std::bad_alloc();
-    return std::string(text);
+    return sqlite3_column_string(stmt, i);
 }
 
 inline std::optional<std::span<const std::byte>>
@@ -516,6 +662,11 @@ sqlite3_column_blob_view(sqlite3_stmt *stmt, int i) {
     }
     return std::span<const std::byte>{data,
                                       static_cast<std::size_t>(::sqlite3_column_bytes(stmt, i))};
+}
+
+[[nodiscard]] inline int sqlite3_column_string_view(const sqlite3_stmt_ptr &stmt, int i,
+                                                    std::string_view &out) noexcept {
+    return sqlite3_column_string_view(stmt.get(), i, out);
 }
 
 inline std::string_view sqlite3_column_string_view(const sqlite3_stmt_ptr &stmt, int i) noexcept {
@@ -535,3 +686,179 @@ inline std::optional<std::span<const std::byte>>
 sqlite3_column_blob_view(const sqlite3_stmt_ptr &stmt, int i) {
     return sqlite3_column_blob_view(stmt.get(), i);
 }
+
+// Incremental BLOB I/O
+
+[[nodiscard]] inline int sqlite3_blob_open(sqlite3 *db, const char *schema, const char *table,
+                                          const char *column, sqlite3_int64 rowid, int flags,
+                                          sqlite3_blob_ptr *out) noexcept {
+    if (!db || !schema || !table || !column || !out || *out)
+        return SQLITE_MISUSE;
+    return ::sqlite3_blob_open(db, schema, table, column, rowid, flags,
+                              sqlite3_cpp_detail::out_ptr(*out));
+}
+[[nodiscard]] inline int sqlite3_blob_open(sqlite3 *db, const char *schema, const char *table,
+                                          const char *column, sqlite3_int64 rowid, int flags,
+                                          std::nullptr_t) noexcept {
+    return sqlite3_blob_open(db, schema, table, column, rowid, flags,
+                             static_cast<sqlite3_blob_ptr *>(nullptr));
+}
+[[nodiscard]] inline int sqlite3_blob_open(const sqlite3_db_ptr &db, const char *schema,
+                                          const char *table, const char *column,
+                                          sqlite3_int64 rowid, int flags,
+                                          sqlite3_blob_ptr *out) noexcept {
+    return sqlite3_blob_open(db.get(), schema, table, column, rowid, flags, out);
+}
+[[nodiscard]] inline sqlite3_blob_ptr sqlite3_blob_open(const sqlite3_db_ptr &db, const char *schema,
+                                                       const char *table, const char *column,
+                                                       sqlite3_int64 rowid, int flags) {
+    sqlite3_blob_ptr blob;
+    const int rc = sqlite3_blob_open(db, schema, table, column, rowid, flags, &blob);
+    if (rc != SQLITE_OK)
+        throw sqlite3_error(rc, rc == SQLITE_MISUSE ? nullptr : db.get());
+    return blob;
+}
+inline int sqlite3_blob_close(sqlite3_blob_ptr &blob) noexcept {
+    return ::sqlite3_blob_close(blob.release());
+}
+
+// Online backups
+
+[[nodiscard]] inline int sqlite3_backup_init(sqlite3 *destination,
+                                             const char *destination_schema, sqlite3 *source,
+                                             const char *source_schema,
+                                             sqlite3_backup_ptr *out) noexcept {
+    if (!destination || !source || !destination_schema || !source_schema || !out || *out)
+        return SQLITE_MISUSE;
+    out->reset(::sqlite3_backup_init(destination, destination_schema, source, source_schema));
+    return *out ? SQLITE_OK : ::sqlite3_errcode(destination);
+}
+[[nodiscard]] inline int sqlite3_backup_init(const sqlite3_db_ptr &destination,
+                                             const char *destination_schema,
+                                             const sqlite3_db_ptr &source,
+                                             const char *source_schema,
+                                             sqlite3_backup_ptr *out) noexcept {
+    return sqlite3_backup_init(destination.get(), destination_schema, source.get(), source_schema,
+                               out);
+}
+[[nodiscard]] inline sqlite3_backup_ptr sqlite3_backup_init(const sqlite3_db_ptr &destination,
+                                                            const char *destination_schema,
+                                                            const sqlite3_db_ptr &source,
+                                                            const char *source_schema) {
+    sqlite3_backup_ptr backup;
+    const int rc = sqlite3_backup_init(destination, destination_schema, source, source_schema,
+                                       &backup);
+    if (rc != SQLITE_OK)
+        throw sqlite3_error(rc, rc == SQLITE_MISUSE ? nullptr : destination.get());
+    return backup;
+}
+inline int sqlite3_backup_finish(sqlite3_backup_ptr &backup) noexcept {
+    return ::sqlite3_backup_finish(backup.release());
+}
+
+#if SQLITE_VERSION_NUMBER >= 3008011
+inline int sqlite3_bind_value(const sqlite3_stmt_ptr &stmt, int i,
+                              const sqlite3_value_ptr &value) noexcept {
+    return ::sqlite3_bind_value(stmt.get(), i, value.get());
+}
+// Duplication is also valid for SQL NULL values returned by sqlite3_column_value.
+[[nodiscard]] inline sqlite3_value_ptr sqlite3_value_dup_owned(const sqlite3_value *value) {
+    if (!value)
+        return {};
+    sqlite3_value_ptr copy{::sqlite3_value_dup(value)};
+    if (!copy)
+        throw std::bad_alloc();
+    return copy;
+}
+[[nodiscard]] inline sqlite3_value_ptr sqlite3_value_dup_owned(const sqlite3_value_ptr &value) {
+    return sqlite3_value_dup_owned(value.get());
+}
+inline void sqlite3_value_free(sqlite3_value_ptr &value) noexcept {
+    value.reset();
+}
+#endif
+
+// BEGIN GENERATED FORWARDERS
+inline int sqlite3_column_count(const sqlite3_stmt_ptr &handle) noexcept {
+    return ::sqlite3_column_count(handle.get());
+}
+
+inline const char *sqlite3_column_name(const sqlite3_stmt_ptr &handle, int i) noexcept {
+    return ::sqlite3_column_name(handle.get(), i);
+}
+
+inline sqlite3_value *sqlite3_column_value(const sqlite3_stmt_ptr &handle, int i) noexcept {
+    return ::sqlite3_column_value(handle.get(), i);
+}
+
+inline int sqlite3_bind_value(const sqlite3_stmt_ptr &handle, int i, const sqlite3_value *value) noexcept {
+    return ::sqlite3_bind_value(handle.get(), i, value);
+}
+
+inline int sqlite3_limit(const sqlite3_db_ptr &handle, int id, int value) noexcept {
+    return ::sqlite3_limit(handle.get(), id, value);
+}
+
+inline int sqlite3_blob_reopen(const sqlite3_blob_ptr &handle, sqlite3_int64 rowid) noexcept {
+    return ::sqlite3_blob_reopen(handle.get(), rowid);
+}
+
+inline int sqlite3_blob_bytes(const sqlite3_blob_ptr &handle) noexcept {
+    return ::sqlite3_blob_bytes(handle.get());
+}
+
+inline int sqlite3_blob_read(const sqlite3_blob_ptr &handle, void *data, int bytes, int offset) noexcept {
+    return ::sqlite3_blob_read(handle.get(), data, bytes, offset);
+}
+
+inline int sqlite3_blob_write(const sqlite3_blob_ptr &handle, const void *data, int bytes, int offset) noexcept {
+    return ::sqlite3_blob_write(handle.get(), data, bytes, offset);
+}
+
+inline int sqlite3_backup_step(const sqlite3_backup_ptr &handle, int pages) noexcept {
+    return ::sqlite3_backup_step(handle.get(), pages);
+}
+
+inline int sqlite3_backup_remaining(const sqlite3_backup_ptr &handle) noexcept {
+    return ::sqlite3_backup_remaining(handle.get());
+}
+
+inline int sqlite3_backup_pagecount(const sqlite3_backup_ptr &handle) noexcept {
+    return ::sqlite3_backup_pagecount(handle.get());
+}
+
+#if SQLITE_VERSION_NUMBER >= 3008011
+inline const void *sqlite3_value_blob(const sqlite3_value_ptr &handle) noexcept {
+    return ::sqlite3_value_blob(handle.get());
+}
+
+inline int sqlite3_value_bytes(const sqlite3_value_ptr &handle) noexcept {
+    return ::sqlite3_value_bytes(handle.get());
+}
+
+inline double sqlite3_value_double(const sqlite3_value_ptr &handle) noexcept {
+    return ::sqlite3_value_double(handle.get());
+}
+
+inline int sqlite3_value_int(const sqlite3_value_ptr &handle) noexcept {
+    return ::sqlite3_value_int(handle.get());
+}
+
+inline sqlite3_int64 sqlite3_value_int64(const sqlite3_value_ptr &handle) noexcept {
+    return ::sqlite3_value_int64(handle.get());
+}
+
+inline int sqlite3_value_numeric_type(const sqlite3_value_ptr &handle) noexcept {
+    return ::sqlite3_value_numeric_type(handle.get());
+}
+
+inline const unsigned char *sqlite3_value_text(const sqlite3_value_ptr &handle) noexcept {
+    return ::sqlite3_value_text(handle.get());
+}
+
+inline int sqlite3_value_type(const sqlite3_value_ptr &handle) noexcept {
+    return ::sqlite3_value_type(handle.get());
+}
+
+#endif
+// END GENERATED FORWARDERS

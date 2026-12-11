@@ -1,7 +1,10 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
+#include <array>
 #include <cassert>
+#include <cstddef>
+#include <span>
 #include <string>
 #include <string_view>
 #ifdef USE_MODULE
@@ -69,7 +72,122 @@ static void test_prepare_tail_and_column_values() {
     assert(sqlite3_column_int64(second, 0) == 42);
 }
 
+#if defined(TEST_PREPARE_V3) || (!defined(USE_MODULE) && SQLITE_VERSION_NUMBER >= 3020000)
+static void test_prepare_v3() {
+    auto db = sqlite3_open(":memory:");
+    const auto flags = SQLITE_PREPARE_PERSISTENT;
+
+    auto stmt = sqlite3_prepare_v3(db, "SELECT 42", flags);
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    assert(sqlite3_column_int(stmt, 0) == 42);
+    assert(sqlite3_prepare_v3(db, "SELECT 0", flags, &stmt) == SQLITE_MISUSE);
+
+    auto view_stmt = sqlite3_prepare_v3(db.get(), std::string_view{"SELECT 7!", 8}, flags);
+    assert(sqlite3_step(view_stmt) == SQLITE_ROW);
+    assert(sqlite3_column_int(view_stmt, 0) == 7);
+
+    sqlite3_stmt_ptr out;
+    const std::string sql = "SELECT 8; SELECT 9";
+    const char *tail = nullptr;
+    assert(sqlite3_prepare_v3(db, sql.c_str(), -1, flags, &out, &tail) == SQLITE_OK);
+    assert(tail == sql.data() + 9);
+    assert(sqlite3_finalize(out) == SQLITE_OK);
+    assert(sqlite3_prepare_v3(db, sql, flags, &out) == SQLITE_OK);
+    assert(sqlite3_finalize(out) == SQLITE_OK);
+
+    const std::string_view with_nul{"SELECT 1\0SELECT 2", 17};
+    assert(sqlite3_prepare_v3(db, with_nul, flags, &out) == SQLITE_MISUSE);
+    assert(!out);
+    assert(!sqlite3_prepare_v3(db, std::string_view{}, flags));
+    try {
+        (void)sqlite3_prepare_v3(db, "SELECT FROM", flags);
+        assert(false);
+    } catch (const sqlite3_error &error) {
+        assert(error.code() != SQLITE_OK);
+    }
+}
+#endif
+
+static void test_view_bindings() {
+    auto db = sqlite3_open(":memory:");
+    const std::array payload{std::byte{0x12}, std::byte{0x34}};
+    char borrowed[] = "before";
+    char copied[] = "copy";
+    auto stmt = sqlite3_prepare_v2(db, "SELECT :blob, :empty, :borrowed, :copied, NULL, ''");
+    const auto index = sqlite3_bind_parameter_index(stmt, std::string_view{":blob-extra", 5});
+    assert(index == 1);
+    assert(sqlite3_bind_parameter_index(stmt, std::string_view{":blob\0x", 7}) == 0);
+    assert(sqlite3_bind_blob(stmt, index, std::span{payload}) == SQLITE_OK);
+    assert(sqlite3_bind_blob(stmt, 2, std::span<const std::byte>{}) == SQLITE_OK);
+    assert(sqlite3_bind_text(stmt, 3, std::string_view{borrowed}, SQLITE_STATIC) == SQLITE_OK);
+    assert(sqlite3_bind_text(stmt, 4, copied, SQLITE_TRANSIENT) == SQLITE_OK);
+    copied[0] = 'X';
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    assert(sqlite3_column_count(stmt) == 6);
+    assert(std::string_view{sqlite3_column_name(stmt, 0)} == ":blob");
+    auto blob = sqlite3_column_blob_view(stmt, 0);
+    assert(blob && blob->size() == payload.size() && (*blob)[1] == payload[1]);
+    auto empty_blob = sqlite3_column_blob_view(stmt, 1);
+    assert(sqlite3_column_type(stmt, 1) == SQLITE_BLOB && empty_blob && empty_blob->empty());
+    std::string_view text;
+    assert(sqlite3_column_string_view(stmt, 2, text) == SQLITE_OK && text == "before");
+    assert(sqlite3_column_string_view(stmt, 3, text) == SQLITE_OK && text == "copy");
+    assert(sqlite3_column_string_view(stmt, 4, text) == SQLITE_OK && text.data() == nullptr);
+    assert(sqlite3_column_string_view(stmt, 5, text) == SQLITE_OK && text.empty() && text.data());
+    assert(sqlite3_libversion_number() >= 3008007);
+}
+
+static void test_blob_and_backup() {
+    auto db = sqlite3_open(":memory:");
+    auto destination = sqlite3_open(":memory:");
+    assert(sqlite3_exec(db, "CREATE TABLE blobs(data BLOB);"
+                            "INSERT INTO blobs VALUES (zeroblob(2)), (X'ABCD');") == SQLITE_OK);
+    auto blob = sqlite3_blob_open(db, "main", "blobs", "data", 1, 1);
+    assert(sqlite3_blob_bytes(blob) == 2);
+    assert(sqlite3_blob_write(blob, "hi", 2, 0) == SQLITE_OK);
+    assert(sqlite3_blob_reopen(blob, 2) == SQLITE_OK);
+    std::array<unsigned char, 2> buffer{};
+    assert(sqlite3_blob_read(blob, buffer.data(), 2, 0) == SQLITE_OK);
+    assert(buffer[0] == 0xAB && buffer[1] == 0xCD);
+    assert(sqlite3_blob_close(blob) == SQLITE_OK && !blob);
+
+    auto backup = sqlite3_backup_init(destination, "main", db, "main");
+    assert(sqlite3_backup_init(destination, "main", db, "main", &backup) == SQLITE_MISUSE);
+    assert(sqlite3_backup_step(backup, -1) == SQLITE_DONE);
+    assert(sqlite3_backup_remaining(backup) == 0 && sqlite3_backup_pagecount(backup) > 0);
+    assert(sqlite3_backup_finish(backup) == SQLITE_OK && !backup);
+    auto stmt = sqlite3_prepare_v2(destination, "SELECT data FROM blobs WHERE rowid=1");
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    assert(sqlite3_column_string_view(stmt, 0) == "hi");
+}
+
+#if defined(TEST_OWNED_VALUE) || (!defined(USE_MODULE) && SQLITE_VERSION_NUMBER >= 3008011)
+static void test_owned_value() {
+    auto db = sqlite3_open(":memory:");
+    auto source = sqlite3_prepare_v2(db, "SELECT 42, NULL");
+    assert(sqlite3_step(source) == SQLITE_ROW);
+    auto value = sqlite3_value_dup_owned(sqlite3_column_value(source, 0));
+    auto null = sqlite3_value_dup_owned(sqlite3_column_value(source, 1));
+    assert(sqlite3_finalize(source) == SQLITE_OK);
+    assert(value && sqlite3_value_int(value) == 42);
+    assert(null && sqlite3_value_type(null) == SQLITE_NULL);
+    auto stmt = sqlite3_prepare_v2(db, "SELECT ?1");
+    assert(sqlite3_bind_value(stmt, 1, value) == SQLITE_OK);
+    sqlite3_value_free(value);
+    assert(!value && sqlite3_step(stmt) == SQLITE_ROW);
+    assert(sqlite3_column_int(stmt, 0) == 42);
+}
+#endif
+
 int main() {
+    test_view_bindings();
+    test_blob_and_backup();
+#if defined(TEST_OWNED_VALUE) || (!defined(USE_MODULE) && SQLITE_VERSION_NUMBER >= 3008011)
+    test_owned_value();
+#endif
+#if defined(TEST_PREPARE_V3) || (!defined(USE_MODULE) && SQLITE_VERSION_NUMBER >= 3020000)
+    test_prepare_v3();
+#endif
     test_string_inputs();
     test_prepare_tail_and_column_values();
     sqlite3 *raw = nullptr;

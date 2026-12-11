@@ -201,6 +201,11 @@ If the package was built with `SQLITE3CPP_BUILD_MODULE=ON`, CMake 3.28 or
 later can consume its module through `sqlite3cpp::sqlite3cpp_module`.
 Link that target and use `import sqlite3;` in the consumer source.
 
+When using `add_subdirectory`, the build uses an existing `SQLite::SQLite3`
+target if one is present. Set `SQLITE3CPP_SQLITE_TARGET` before
+`add_subdirectory` to use an existing target with a different name. The
+installed package resolves its dependency through `SQLite::SQLite3`.
+
 ### pkg-config
 
 With `PKG_CONFIG_PATH` configured, compile the example as follows.
@@ -212,6 +217,28 @@ c++ -std=c++20 $(pkg-config --cflags sqlite3cpp) example.cpp \
 
 Use `pkg-config --variable=cxx_module_sqlite3 sqlite3cpp` to find the installed
 module interface source.
+
+## Bindings and column views
+
+The text binding overloads copy data by default. Pass `SQLITE_STATIC` to
+borrow storage that stays valid until the parameter is rebound or the statement
+is finalized. BLOB binding accepts a `std::span` of trivially copyable objects
+and copies their bytes. An empty span binds a zero-length BLOB.
+
+Use `sqlite3_column_string_view(stmt, column, view)` to check the SQLite result
+code while borrowing the row. A successful SQL NULL produces a view with a
+null data pointer. An empty SQL string produces a view with a non-null data
+pointer and zero length. The owning string getters throw `std::bad_alloc` on
+allocation failure.
+
+## API coverage
+
+Run `python3 tools/generate_api.py` after editing the rules for module exports,
+numeric constants, or borrowed-handle overloads. The generated sections are
+checked into the source tree. Use `--check` in CI and pass
+`--report /path/to/sqlite3.h` to compare the module with a particular header.
+The report counts declarations present in that header, including conditional
+declarations. Availability can depend on how SQLite was compiled.
 
 ## Packaging
 
