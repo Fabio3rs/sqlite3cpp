@@ -98,6 +98,80 @@ can be found.
 
 ## Using sqlite3cpp in another project
 
+### C++20 module
+
+Save this example as `module_example.cpp`. It prints `42`.
+
+```cpp
+#include <iostream>
+import sqlite3;
+
+int main() {
+    auto db = sqlite3_open(":memory:");
+    auto stmt = sqlite3_prepare_v2(db, "SELECT 42");
+
+    if (sqlite3_step(stmt) != SQLITE_ROW)
+        return 1;
+
+    std::cout << sqlite3_column_int(stmt, 0) << '\n';
+}
+```
+
+With the sqlite3cpp checkout in a `sqlite3cpp/` subdirectory, use this
+`CMakeLists.txt`.
+
+```cmake
+cmake_minimum_required(VERSION 3.28)
+project(module_example LANGUAGES CXX)
+
+set(SQLITE3CPP_BUILD_MODULE ON)
+add_subdirectory(sqlite3cpp)
+
+add_executable(module_example module_example.cpp)
+target_link_libraries(module_example PRIVATE sqlite3cpp_module)
+```
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_CXX_COMPILER=clang++
+cmake --build build
+./build/module_example
+# 42
+```
+
+### Running a script with cxx_execute
+
+On Linux, install sqlite3cpp and make sure
+`pkg-config --modversion sqlite3cpp` finds it. Put
+[cxx_execute](https://github.com/Fabio3rs/cxx_execute) on `PATH` and use Clang
+with its matching `clang-scan-deps`. When the script imports `sqlite3`,
+`cxx_execute` automatically finds the installed `sqlite3.cppm` through the
+`cxx_module_sqlite3` variable in `sqlite3cpp.pc`.
+
+Save as `query.cpp`.
+
+```cpp
+#!/usr/bin/env -S cxx_execute --compiler clang++ --standard c++20
+#include <iostream>
+import sqlite3;
+
+int main() {
+    auto db = sqlite3_open(":memory:");
+    auto stmt = sqlite3_prepare_v2(db, "SELECT ?1 * 2");
+
+    if (sqlite3_bind_int(stmt, 1, 21) != SQLITE_OK ||
+        sqlite3_step(stmt) != SQLITE_ROW)
+        return 1;
+
+    std::cout << sqlite3_column_int(stmt, 0) << '\n';
+}
+```
+
+```sh
+chmod +x query.cpp
+./query.cpp
+# 42
+```
+
 ### CMake
 
 Add the installation prefix to `CMAKE_PREFIX_PATH` when configuring your project.
