@@ -31,6 +31,32 @@ Empty SQL or SQL containing only comments can produce an empty statement pointer
 Opening a database with `std::string_view` may allocate memory to add a null
 terminator. Statement preparation uses the view's length and avoids that copy.
 
+## Scoped transactions
+
+`sqlite3_transaction` begins a transaction on construction and attempts a rollback
+on scope exit unless the transaction has already ended. Call `commit()` to persist
+the changes or `rollback()` to discard them explicitly.
+
+```cpp
+auto db = sqlite3_open(":memory:");
+sqlite3_transaction transaction{db, sqlite3_transaction_mode::immediate};
+const int rc = sqlite3_exec(db, "CREATE TABLE items(id INTEGER PRIMARY KEY)");
+if (rc != SQLITE_OK)
+    throw sqlite3_error(rc, db.get());
+transaction.commit();
+```
+
+The default mode is `deferred`. The other modes are `immediate` and
+`exclusive`. Construction and explicit completion throw `sqlite3_error` on
+failure. If a failed commit leaves the transaction open, it can be retried,
+rolled back explicitly, or rolled back at scope exit. The destructor is
+`noexcept` and cannot report rollback errors.
+
+The connection must outlive the guard. Keep transaction control on that
+connection with the guard for its lifetime, and serialize access to the
+connection when sharing it between threads. A second guard on the same
+connection fails while a transaction is active.
+
 ## Building and testing
 
 The header requires C++20. Building the project requires CMake 3.16 or later

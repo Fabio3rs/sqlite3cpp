@@ -179,7 +179,57 @@ static void test_owned_value() {
 }
 #endif
 
+static void test_transactions() {
+    auto db = sqlite3_open(":memory:");
+    assert(sqlite3_exec(db, "PRAGMA foreign_keys = ON;"
+                            "CREATE TABLE parent(id INTEGER PRIMARY KEY);"
+                            "CREATE TABLE child(id REFERENCES parent(id)"
+                            " DEFERRABLE INITIALLY DEFERRED);") == SQLITE_OK);
+    {
+        sqlite3_transaction transaction{db, sqlite3_transaction_mode::immediate};
+        assert(sqlite3_exec(db, "INSERT INTO parent VALUES (1)") == SQLITE_OK);
+        try {
+            sqlite3_transaction nested{db};
+            assert(false);
+        } catch (const sqlite3_error &error) {
+            assert(error.code() == SQLITE_ERROR);
+        }
+        transaction.commit();
+    }
+    {
+        sqlite3_transaction transaction{db};
+        assert(sqlite3_exec(db, "INSERT INTO parent VALUES (5)") == SQLITE_OK);
+    }
+    try {
+        sqlite3_transaction transaction{db.get()};
+        assert(sqlite3_exec(db, "INSERT INTO parent VALUES (2)") == SQLITE_OK);
+        throw 2;
+    } catch (int value) {
+        assert(value == 2);
+    }
+    {
+        sqlite3_transaction transaction{db, sqlite3_transaction_mode::exclusive};
+        assert(sqlite3_exec(db, "INSERT INTO child VALUES (3)") == SQLITE_OK);
+        try {
+            transaction.commit();
+            assert(false);
+        } catch (const sqlite3_error &error) {
+            assert(error.code() == SQLITE_CONSTRAINT);
+        }
+    }
+    {
+        sqlite3_transaction transaction{db};
+        assert(sqlite3_exec(db, "INSERT INTO parent VALUES (4)") == SQLITE_OK);
+        transaction.rollback();
+    }
+    auto stmt = sqlite3_prepare_v2(db, "SELECT id FROM parent UNION ALL SELECT id FROM child");
+    assert(sqlite3_step(stmt) == SQLITE_ROW);
+    assert(sqlite3_column_int(stmt, 0) == 1);
+    assert(sqlite3_step(stmt) == SQLITE_DONE);
+}
+
 int main() {
+    test_transactions();
     test_view_bindings();
     test_blob_and_backup();
 #if defined(TEST_OWNED_VALUE) || (!defined(USE_MODULE) && SQLITE_VERSION_NUMBER >= 3008011)

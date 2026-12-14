@@ -75,6 +75,60 @@ class sqlite3_error : public std::runtime_error {
     [[nodiscard]] int code() const noexcept { return code_; }
 };
 
+enum class sqlite3_transaction_mode { deferred, immediate, exclusive };
+
+class [[nodiscard]] sqlite3_transaction {
+    sqlite3 *db_ = nullptr;
+
+    void finish(const char *sql) {
+        if (!db_)
+            return;
+        if (!::sqlite3_get_autocommit(db_)) {
+            const int rc = ::sqlite3_exec(db_, sql, nullptr, nullptr, nullptr);
+            if (rc != SQLITE_OK)
+                throw sqlite3_error(rc, db_);
+        } else {
+            db_ = nullptr;
+            throw sqlite3_error(SQLITE_ERROR, nullptr);
+        }
+        db_ = nullptr;
+    }
+
+  public:
+    explicit sqlite3_transaction(
+        sqlite3 *db, sqlite3_transaction_mode mode = sqlite3_transaction_mode::deferred) {
+        const char *sql = nullptr;
+        switch (mode) {
+        case sqlite3_transaction_mode::deferred: sql = "BEGIN DEFERRED"; break;
+        case sqlite3_transaction_mode::immediate: sql = "BEGIN IMMEDIATE"; break;
+        case sqlite3_transaction_mode::exclusive: sql = "BEGIN EXCLUSIVE"; break;
+        }
+        if (!db || !sql)
+            throw sqlite3_error(SQLITE_MISUSE, nullptr);
+        const int rc = ::sqlite3_exec(db, sql, nullptr, nullptr, nullptr);
+        if (rc != SQLITE_OK)
+            throw sqlite3_error(rc, db);
+        db_ = db;
+    }
+
+    explicit sqlite3_transaction(
+        const sqlite3_db_ptr &db, sqlite3_transaction_mode mode = sqlite3_transaction_mode::deferred)
+        : sqlite3_transaction(db.get(), mode) {}
+
+    sqlite3_transaction(
+        const sqlite3_db_ptr &&, sqlite3_transaction_mode = sqlite3_transaction_mode::deferred) = delete;
+    sqlite3_transaction(const sqlite3_transaction &) = delete;
+    sqlite3_transaction &operator=(const sqlite3_transaction &) = delete;
+
+    ~sqlite3_transaction() noexcept {
+        if (db_ && !::sqlite3_get_autocommit(db_))
+            ::sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+    }
+
+    void commit() { finish("COMMIT"); }
+    void rollback() { finish("ROLLBACK"); }
+};
+
 // Database opening
 
 [[nodiscard]] inline int sqlite3_open(const char *, std::nullptr_t) noexcept {

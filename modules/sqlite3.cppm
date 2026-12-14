@@ -67,6 +67,8 @@ export {
     using ::sqlite3_prepare_v2;
     using ::sqlite3_reset;
     using ::sqlite3_step;
+    using ::sqlite3_transaction;
+    using ::sqlite3_transaction_mode;
     using ::sqlite3_stmt;
     using ::sqlite3_stmt_ptr;
     using ::sqlite3_stmt_readonly;
